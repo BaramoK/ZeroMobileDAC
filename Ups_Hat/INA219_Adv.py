@@ -16,7 +16,7 @@ ALERT_LOW       = 15
 ALERT_CRITICAL  = 5
 SHUTDOWN_DELAY  = 60
 VMIN            = 3.0
-VMAX            = 4.2
+VMAX            = 4.152
 
 # ─────────────────────────────────────────
 #  LOGGING (fichier uniquement, pas console)
@@ -297,3 +297,4 @@ if __name__ == "__main__":
         print("\033[?25h", end="")
         print("\n\n  👋 Arrêt demandé. Au revoir !\n")
         log.info("Arrêt demandé par l'utilisateur (Ctrl+C)")
+
