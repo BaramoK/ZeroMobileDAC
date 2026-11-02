@@ -6,7 +6,9 @@
 
 **Audio Haute Fidélité avec AirPlay 2 • Bluetooth • WiFi**
 
-Version 1.0 — Juillet 2026
+Version 1.2 — Novembre 2026
+
+> Configuration **vérifiée sur le matériel réel** : Raspberry Pi Zero 2W Rev 1.0, Debian 13 (Trixie) aarch64, kernel 6.18.50+rpt, DAC PCM512x (Innomaker HiFi DAC / BossDAC, overlay `allo-boss-dac-pcm512x-audio`).
 
 ---
 
@@ -18,10 +20,12 @@ Version 1.0 — Juillet 2026
 - [4. Installation du DAC Innomaker PCM5122](#4-installation-du-dac-innomaker-pcm5122)
 - [5. Installation Shairport-Sync (AirPlay 2)](#5-installation-shairport-sync-airplay-2)
 - [6. Configuration Bluetooth Audio (BlueALSA)](#6-configuration-bluetooth-audio-bluealsa)
-- [7. Optimisations WiFi (Power Save)](#7-optimisations-wifi-power-save)
-- [8. Architecture finale du système](#8-architecture-finale-du-système)
-- [9. Dépannage et commandes utiles](#9-dépannage-et-commandes-utiles)
-- [10. Annexes](#10-annexes)
+- [7. UPS HAT & surveillance batterie (INA219)](#7-ups-hat--surveillance-batterie-ina219)
+- [8. Optimisations WiFi (Power Save)](#8-optimisations-wifi-power-save)
+- [9. Architecture finale du système](#9-architecture-finale-du-système)
+- [10. Dépannage et commandes utiles](#10-dépannage-et-commandes-utiles)
+- [11. Annexes](#11-annexes)
+- [12. Documentation du dépôt](#12-documentation-du-dépôt)
 
 ---
 
@@ -101,9 +105,11 @@ sudo nano /etc/network/interfaces.d/wlan1
 ```ini
 auto wlan1
 iface wlan1 inet dhcp
-  wpa-conf /etc/wpa_supplicant/wpa_supplicant-wlan1.conf
-  post-up ip route add default via 192.168.10.1
+#  wpa-conf /etc/wpa_supplicant/wpa_supplicant-wlan1.conf
+#  post-up ip route add default via 192.168.10.1
 ```
+
+> **Note (config réelle)** : sur le Pi, ces deux lignes sont **commentées**. L'association WiFi est portée par le service `wpa_supplicant@wlan1` qui lit `/etc/wpa_supplicant/wpa_supplicant-wlan1.conf` (`country=FR`, `key_mgmt=WPA-PSK`, `psk` renseigné).
 
 Activer le service :
 
@@ -114,7 +120,9 @@ sudo systemctl start wpa_supplicant@wlan1
 
 ### 3.2 Configuration de wlan0 — Point d'accès (Hotspot)
 
-Créer la configuration d'interface :
+Le point d'accès est assuré par **hostapd** (radio) + **dnsmasq** (DHCP/DNS), avec une IP statique sur `wlan0`.
+
+**Configuration de l'interface** :
 
 ```bash
 sudo nano /etc/network/interfaces.d/wlan0
@@ -123,11 +131,67 @@ sudo nano /etc/network/interfaces.d/wlan0
 ```ini
 auto wlan0
 iface wlan0 inet static
-  address 192.168.50.1
-  netmask 255.255.255.0
+    address 192.168.50.1
+    netmask 255.255.255.0
 ```
 
 > **Important** : Désactiver `wlan0` dans le fichier `/etc/network/interfaces` principal pour éviter les doubles IP. Commenter toutes les lignes liées à `wlan0`.
+
+**Configuration hostapd** :
+
+```bash
+sudo nano /etc/hostapd/hostapd.conf
+```
+
+```ini
+interface=wlan0
+driver=nl80211
+ssid=DietPi_MobDAC_Host
+hw_mode=g
+channel=6
+wmm_enabled=0
+macaddr_acl=0
+auth_algs=1
+ignore_broadcast_ssid=0
+wpa=2
+wpa_passphrase=<MOT_DE_PASSE_HOTSPOT>
+wpa_key_mgmt=WPA-PSK
+wpa_pairwise=TKIP
+rsn_pairwise=CCMP
+```
+
+**Configuration dnsmasq** — deux fichiers coexistent sur le Pi :
+
+```bash
+sudo nano /etc/dnsmasq.conf
+```
+
+```ini
+interface=wlan0
+dhcp-range=192.168.50.10,192.168.50.50,255.255.255.0,24h
+domain=local
+address=/gw.local/192.168.50.1
+```
+
+```bash
+sudo nano /etc/dnsmasq.d/wlan0.conf
+```
+
+```ini
+interface=wlan0
+dhcp-range=192.168.50.10,192.168.50.100,255.255.255.0,24h
+dhcp-option=3,192.168.50.1
+dhcp-option=6,8.8.8.8,8.8.4.4
+```
+
+> ⚠️ **Anomalie** : `/etc/dnsmasq.conf` et `/etc/dnsmasq.d/wlan0.conf` déclarent chacun une plage DHCP sur `wlan0` (deux plages qui se chevauchent). À terme, ne conserver qu'une seule définition pour éviter tout comportement ambigu.
+
+**Activer les services** :
+
+```bash
+sudo systemctl enable --now hostapd
+sudo systemctl enable --now dnsmasq
+```
 
 ---
 
@@ -148,6 +212,8 @@ Ajouter à la fin du fichier :
 ```ini
 dtoverlay=allo-boss-dac-pcm512x-audio
 ```
+
+> **Note (nommage)** : le DAC **Innomaker HiFi DAC** utilise la puce **PCM5122** (famille PCM512x). Il est **compatible** avec l'overlay `allo-boss-dac-pcm512x-audio` (BossDAC), qui est celui réellement utilisé sur ce montage. La carte apparaît donc comme `BossDAC` / `allo-boss` dans ALSA.
 
 Vérifier que cette ligne est commentée :
 
@@ -225,7 +291,7 @@ cd ~
 git clone https://github.com/mikebrady/shairport-sync.git
 cd shairport-sync
 autoreconf -fi
-./configure --sysconfdir=/etc --with-alsa --with-soxr \
+./configure --sysconfdir=/usr/local/etc --with-alsa --with-soxr \
   --with-avahi --with-ssl=openssl --with-systemd \
   --with-airplay-2 --with-nqptp
 make -j$(nproc)
@@ -235,14 +301,16 @@ sudo systemctl enable shairport-sync && sudo systemctl start shairport-sync
 
 ### 5.4 Configuration de Shairport-Sync
 
+> **Note (config réelle)** : le binaire est compilé avec `--sysconfdir=/usr/local/etc`. Le fichier de configuration se trouve donc dans **`/usr/local/etc/shairport-sync.conf`** (et non `/etc`). Version détectée : `5.6-AirPlay2-smi11-OpenSSL-Avahi-ALSA-stdout-pipe-soxr-metadata-mqtt-dbus-mpris-sysconfdir:/usr/local/etc`.
+
 ```bash
-sudo nano /etc/shairport-sync.conf
+sudo nano /usr/local/etc/shairport-sync.conf
 ```
 
 ```ini
 general = {
-  name = "Pi Zero DAC";
-  volume_range_db = 60;
+  name = "DietPi_MobDAC";
+  volume_range_db = 50;
 };
 
 alsa = {
@@ -324,7 +392,7 @@ sudo nano /etc/bluetooth/main.conf
 
 ```ini
 [General]
-Name=PiZero-Audio
+Name=DietPi
 Discoverable=true
 Pairable=true
 AutoEnable=true
@@ -358,19 +426,116 @@ bluetoothctl
 
 ---
 
-## 7. Optimisations WiFi (Power Save)
+## 7. UPS HAT & surveillance batterie (INA219)
+
+### Objectif
+
+ZeroMobileDAC est destiné à un usage **mobile sur batterie**. Le **Pi Zero UPS HAT (A)** fournit une alimentation de secours (batterie Li-ion) et embarque un capteur de tension/courant **INA219** (I2C) permettant de surveiller l'état de la batterie.
+
+Le script [`Ups_Hat/INA219_Adv.py`](../Ups_Hat/INA219_Adv.py) lit en continu l'INA219 et déclenche un **arrêt automatique** lorsque la batterie devient critique.
+
+> Manuel de référence : `Hardware manuels/Pi Zero UPS HAT (A).pdf`.
+
+### 7.1 Prérequis
+
+- **I2C activé** : `dtparam=i2c_arm=on` dans `/boot/firmware/config.txt` (voir §11.3).
+- **Bibliothèque Python `smbus`** :
+
+```bash
+sudo apt update
+sudo apt install -y python3-smbus i2c-tools
+```
+
+- **Vérifier la présence de l'INA219** sur le bus I2C :
+
+```bash
+i2cdetect -y 1
+```
+
+Le capteur doit apparaître à l'adresse **`0x43`**.
+
+### 7.2 Paramètres du script
+
+Les constantes se trouvent en tête de `Ups_Hat/INA219_Adv.py` :
+
+| Paramètre | Valeur par défaut | Rôle |
+|-----------|-------------------|------|
+| `I2C_BUS` | `1` | Bus I2C utilisé |
+| `I2C_ADDR` | `0x43` | Adresse I2C de l'INA219 |
+| `REFRESH_SEC` | `2` | Période de rafraîchissement (s) |
+| `VMIN` | `3.0` | Tension batterie vide (V) |
+| `VMAX` | `4.152` | Tension batterie pleine (V) |
+| `ALERT_LOW` | `15` | Seuil d'alerte « batterie faible » (%) |
+| `ALERT_CRITICAL` | `5` | Seuil critique → arrêt automatique (%) |
+| `SHUTDOWN_DELAY` | `60` | Délai avant arrêt (s) |
+
+### 7.3 Exécution manuelle
+
+```bash
+python3 Ups_Hat/INA219_Adv.py
+```
+
+Le script affiche en console (actualisation en place) la tension, le courant, la puissance, le pourcentage de batterie et l'état (charge / batterie / veille). Il écrit également :
+
+- `battery_log.csv` — historique (une ligne toutes les 5 mesures) ;
+- `ina219.log` — journal applicatif.
+
+### 7.4 Service systemd (démarrage automatique)
+
+Créer le service :
+
+```bash
+sudo nano /etc/systemd/system/ina219-monitor.service
+```
+
+```ini
+[Unit]
+Description=UPS HAT INA219 battery monitor
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/dietpi/Ups_Hat
+ExecStart=/usr/bin/python3 /home/dietpi/Ups_Hat/INA219_Adv.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now ina219-monitor.service
+```
+
+> Adapter `WorkingDirectory` et le chemin `ExecStart` à l'emplacement réel du script.
+
+### 7.5 Arrêt automatique
+
+Quand le pourcentage de batterie passe sous `ALERT_CRITICAL` (5 %), le script programme un arrêt système :
+
+```bash
+sudo shutdown -h +1 'Batterie critique !'
+```
+
+> L'utilisateur lançant le service doit disposer des droits `sudo shutdown` (règle `sudoers` ou exécution en root).
+
+---
+
+## 8. Optimisations WiFi (Power Save)
 
 ### Problème
 
 Le power save WiFi peut causer des coupures de connexion lors de la diffusion audio en streaming. Pour une expérience audio fluide, il faut désactiver cette fonction de manière permanente.
 
-### 7.1 Désactivation temporaire
+### 8.1 Désactivation temporaire
 
 ```bash
 sudo iw wlan0 set power_save off
 ```
 
-### 7.2 Rendre le changement permanent avec un service systemd
+### 8.2 Rendre le changement permanent avec un service systemd
 
 ```bash
 sudo nano /etc/systemd/system/wifi-powersave-off.service
@@ -396,7 +561,7 @@ sudo systemctl enable wifi-powersave-off.service
 sudo systemctl start wifi-powersave-off.service
 ```
 
-### 7.3 Vérification
+### 8.3 Vérification
 
 ```bash
 sudo systemctl status wifi-powersave-off.service
@@ -405,9 +570,11 @@ iw wlan0 get power_save
 
 Résultat attendu : `Power save: off`
 
+> ⚠️ **État réel constaté sur le Pi (Novembre 2026)** : le service `wifi-powersave-off` est **inactive/disabled**, et l'état du power save est **`wlan0` = on**, **`wlan1` = off**. Autrement dit, la désactivation permanente décrite ici n'est **pas active** sur `wlan0`. À trancher : soit réactiver ce service (en le ciblant sur `wlan1`, l'interface client réellement utilisée pour le streaming), soit le supprimer si le power save ne pose pas de problème.
+
 ---
 
-## 8. Architecture finale du système
+## 9. Architecture finale du système
 
 ### Flux audio et services
 
@@ -424,14 +591,17 @@ Résultat attendu : `Power save: off`
 - `bluealsa-aplay.service` — Lecture audio BT
 - `shairport-sync.service` — Récepteur AirPlay 2
 - `nqptp.service` — Synchronisation réseau (PTP)
-- `wifi-powersave-off.service` — Optimisation WiFi
+- `hostapd.service` — Point d'accès WiFi (hotspot)
+- `dnsmasq.service` — Serveur DHCP/DNS du hotspot
+- `avahi-daemon.service` — Découverte mDNS/Bonjour (AirPlay)
 - `wpa_supplicant@wlan1.service` — Client WiFi
+- `wifi-powersave-off.service` — Optimisation WiFi *(inactive/disabled — voir §8)*
 
 ---
 
-## 9. Dépannage et commandes utiles
+## 10. Dépannage et commandes utiles
 
-### 9.1 Diagnostic rapide
+### 10.1 Diagnostic rapide
 
 | Commande | Utilité |
 |----------|---------|
@@ -443,7 +613,7 @@ Résultat attendu : `Power save: off`
 | `alsamixer` | Réglage du volume (F6: sélectionner DAC) |
 | `iw wlan0 get power_save` | Vérifier power save WiFi |
 
-### 9.2 Problèmes courants et solutions
+### 10.2 Problèmes courants et solutions
 
 #### Pas de son
 
@@ -477,13 +647,14 @@ Résultat attendu : `Power save: off`
 
 ---
 
-## 10. Annexes
+## 11. Annexes
 
-### 10.1 Commandes de vérification globale
+### 11.1 Commandes de vérification globale
 
 ```bash
 # Vérifier l'état de tous les services d'un coup
 for s in bluetooth bluealsa bluealsa-aplay shairport-sync nqptp \
+         avahi-daemon hostapd dnsmasq \
          wifi-powersave-off wpa_supplicant@wlan1; do
     echo -n "$s : "
     systemctl is-active $s
@@ -500,7 +671,7 @@ cat /etc/network/interfaces.d/wlan0
 cat /etc/network/interfaces.d/wlan1
 ```
 
-### 10.2 Broches GPIO utilisées par le DAC
+### 11.2 Broches GPIO utilisées par le DAC
 
 | PIN GPIO | Symbole | Usage DAC |
 |----------|---------|-----------|
@@ -513,7 +684,113 @@ cat /etc/network/interfaces.d/wlan1
 | 31 | GPIO_6 | Mute control |
 | 6, 9, 14... | GND | Masse système |
 
-### 10.3 Ressources et références
+### 11.3 Configuration réelle de `config.txt`
+
+Fichier : `/boot/firmware/config.txt`. Réglages notables (mode headless, économie d'énergie) :
+
+```ini
+#-------Display---------
+max_framebuffers=0
+hdmi_ignore_hotplug=1
+hdmi_blanking=1
+disable_overscan=1
+
+#-------GPU memory splits-------
+gpu_mem_256=16
+gpu_mem_512=16
+gpu_mem_1024=16
+gpu_mem=16
+disable_splash=1
+
+#-------Onboard sound-----------
+dtparam=audio=off
+
+#-------I2C-------------
+dtparam=i2c_arm=on
+
+#-------Serial/UART-----
+enable_uart=0
+
+#-------SD card HPD-----
+dtparam=sd_poll_once
+
+#-------Overclock / énergie-------
+temp_limit=65
+initial_turbo=20
+arm_freq=600
+arm_freq_min=300
+gpu_freq=100
+gpu_freq_min=50
+over_voltage=-2
+force_turbo=0
+
+arm_64bit=1
+
+#Activation du DAC HIFI
+dtoverlay=allo-boss-dac-pcm512x-audio
+```
+
+> Ligne de commande noyau : `/boot/firmware/cmdline.txt` → `root=PARTUUID=b3155547-02 rootfstype=ext4 rootwait fsck.repair=yes net.ifnames=0 logo.nologo console=tty1`.
+
+### 11.4 Underclock / gestion d'énergie
+
+Le Pi est volontairement **sous-cadencé** pour limiter la consommation (mode mobile sur batterie) :
+
+| Paramètre | Valeur | Fichier |
+|-----------|--------|---------|
+| `arm_freq` | 600 MHz | `config.txt` |
+| `arm_freq_min` | 300 MHz | `config.txt` |
+| `over_voltage` | -2 (légère sous-tension) | `config.txt` |
+| `temp_limit` | 65 °C | `config.txt` |
+| `initial_turbo` | 20 | `config.txt` |
+| Governor CPU | `schedutil` | `dietpi.txt` |
+| `CONFIG_CPU_MAX_FREQ` | 800 | `dietpi.txt` |
+| `CONFIG_CPU_MIN_FREQ` | 600 | `dietpi.txt` |
+
+### 11.5 Carte son par défaut et sélection DietPi
+
+Carte son par défaut ALSA — `/etc/asound.conf` :
+
+```ini
+pcm.!default {
+    type hw
+    card 0
+    device 0
+}
+
+ctl.!default {
+    type hw
+    card 0
+}
+```
+
+Sélection de la carte son dans DietPi (`/boot/dietpi.txt`) :
+
+```ini
+CONFIG_SOUNDCARD=allo-boss-dac-pcm512x-audio
+```
+
+### 11.6 Points à vérifier (écarts constatés)
+
+- **Client WiFi `wlan1` sans IPv4** : l'interface ne dispose que d'une adresse IPv6 lien-local, aucune adresse IPv4 DHCP n'est obtenue → le client Internet n'est pas opérationnel malgré `wpa_supplicant@wlan1` actif.
+- **Doublon dnsmasq** : deux plages DHCP `wlan0` déclarées (voir §3.2).
+- **Power save** : `wlan0` en `power_save on` et service `wifi-powersave-off` désactivé (voir §8).
+
+### 11.7 Ressources et références
+
+**Documentation du projet**
+
+- Guide complet (source Markdown) — `Guides/COMPLETE_GUIDE_ZeroMobileDAC.md`
+- Guide complet (export PDF, v1.0) — `Guides/COMPLETE_GUIDE_ZeroMobileDAC.pdf`
+- Guides historiques — `Guides/Archives/` (voir `Guides/Archives/README.md`)
+- Surveillance batterie — `Ups_Hat/README.md`
+
+**Manuels matériels**
+
+- Innomaker HiFi DAC — `Hardware manuels/HIFI DAC User ManualV1.7.pdf`
+- Pi Zero UPS HAT (A) — `Hardware manuels/Pi Zero UPS HAT (A).pdf`
+
+**Ressources externes**
 
 - Innomaker DAC — support@inno-maker.com | www.inno-maker.com/wiki
 - Shairport-Sync — github.com/mikebrady/shairport-sync
@@ -523,4 +800,22 @@ cat /etc/network/interfaces.d/wlan1
 
 ---
 
-*Guide de configuration complet ZeroMobileDAC — Version 1.0 — Juillet 2026*
+## 12. Documentation du dépôt
+
+Ce guide s'inscrit dans une arborescence de documentation plus large :
+
+| Chemin | Rôle |
+|--------|------|
+| `README.md` | Point d'entrée du dépôt : présentation et navigation |
+| `Guides/COMPLETE_GUIDE_ZeroMobileDAC.md` | **Guide complet** (ce document, source de vérité) |
+| `Guides/COMPLETE_GUIDE_ZeroMobileDAC.pdf` | Export PDF du guide (généré depuis le Markdown) |
+| `Guides/Archives/` | Guides historiques (PDF) remplacés par ce guide — voir `Guides/Archives/README.md` |
+| `Hardware manuels/` | Manuels constructeurs (DAC Innomaker, UPS HAT) |
+| `Ups_Hat/INA219_Adv.py` | Script de surveillance batterie INA219 |
+| `Ups_Hat/README.md` | Documentation du script INA219 |
+
+> Le **Markdown est la source de vérité** : en cas d'écart, se référer au `.md` et régénérer le PDF.
+
+---
+
+*Guide de configuration complet ZeroMobileDAC — Version 1.2 — Novembre 2026*
