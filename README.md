@@ -29,6 +29,7 @@ Le système fonctionne en mode **headless** (sans écran ni interface graphique)
 | [`Guides/Archives/`](Guides/Archives/) | Guides historiques (PDF) remplacés par le guide complet |
 | [`Hardware manuels/`](Hardware%20manuels/) | Manuels constructeurs (DAC Innomaker, UPS HAT) |
 | [`Ups_Hat/`](Ups_Hat/) | Script de surveillance batterie INA219 + sa documentation |
+| [`Scripts/`](Scripts/) | Scripts de provisionnement (ex. [`setup-dacadmin.sh`](Scripts/setup-dacadmin.sh)) |
 
 ---
 
@@ -75,6 +76,8 @@ done
 ## ⚠️ Sécurité
 
 Les exemples de configuration de ce dépôt contiennent des **identifiants à remplacer** (mot de passe du point d'accès WiFi, `psk` du réseau client). **Ne jamais committer de mots de passe réels** : utilisez des placeholders et stockez vos secrets hors du dépôt.
+
+L'accès SSH s'effectue via un **utilisateur dédié `dacadmin`** (et non `root`), avec authentification par **clé publique uniquement** (aucun mot de passe) et `sudo` sans mot de passe. Le serveur SSH de ce DietPi est **`dropbear`** (OpenSSH n'est pas installé) : le durcissement se fait via `DROPBEAR_EXTRA_ARGS="-w -s"` dans `/etc/default/dropbear` (et non `PermitRootLogin`/`PasswordAuthentication`). L'hôte est nommé **`zeromobiledac`**, joignable via le **DNS du routeur** (`zeromobiledac` / `zeromobiledac.home`) ou via **mDNS** (`zeromobiledac.local`, si le client dispose d'un résolveur mDNS). Voir **§3.3** du guide complet et le script [`Scripts/setup-dacadmin.sh`](Scripts/setup-dacadmin.sh).
 
 ---
 
