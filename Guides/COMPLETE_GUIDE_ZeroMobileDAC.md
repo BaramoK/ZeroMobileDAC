@@ -193,6 +193,180 @@ sudo systemctl enable --now hostapd
 sudo systemctl enable --now dnsmasq
 ```
 
+### 3.3 Utilisateur dédié `dacadmin` et accès SSH
+
+Par défaut, DietPi s'administre en `root@dietpi`. Pour un accès SSH plus sûr et
+traçable, on crée un **utilisateur administrateur dédié** `dacadmin` et on
+renomme l'hôte en **`zeromobiledac`** (minuscules, pour rester cohérent avec le
+DNS et mDNS).
+
+> Un script idempotent regroupant les étapes de création et de renommage est
+> fourni : [`Scripts/setup-dacadmin.sh`](../Scripts/setup-dacadmin.sh).
+
+> ⚠️ **Serveur SSH = `dropbear`** sur ce DietPi (OpenSSH n'est **pas** installé).
+> La configuration ne se fait donc **pas** dans `/etc/ssh/sshd_config` mais dans
+> `/etc/default/dropbear` (voir étape 5).
+
+**1. Créer l'utilisateur** — authentification **par clé uniquement**, donc
+**sans mot de passe** (`--disabled-password`) :
+
+```bash
+sudo adduser --gecos "" --disabled-password dacadmin
+sudo usermod -aG sudo,audio,gpio,i2c,spi,netdev dacadmin
+id dacadmin
+```
+
+Groupes attribués : `sudo` (administration), `audio` (ALSA / DAC PCM5122),
+`gpio` / `i2c` / `spi` (UPS HAT — capteur INA219), `netdev` (WiFi).
+
+**2. Déployer la clé SSH** — le plus simple est de **reprendre les clés déjà
+autorisées de `root`** :
+
+```bash
+sudo install -d -m 700 -o dacadmin -g dacadmin /home/dacadmin/.ssh
+sudo cp /root/.ssh/authorized_keys /home/dacadmin/.ssh/authorized_keys
+sudo chown dacadmin:dacadmin /home/dacadmin/.ssh/authorized_keys
+sudo chmod 600 /home/dacadmin/.ssh/authorized_keys
+```
+
+> Alternative depuis le poste client (si `dacadmin` possède un mot de passe) :
+> `ssh-copy-id dacadmin@dietpi`.
+
+**3. Sudo sans mot de passe** — le compte n'ayant pas de mot de passe, `sudo`
+échouerait sinon (`sudo: a password is required`). On autorise donc explicitement
+`dacadmin` :
+
+```bash
+echo "dacadmin ALL=(ALL) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/dacadmin
+sudo chmod 440 /etc/sudoers.d/dacadmin
+sudo visudo -cf /etc/sudoers.d/dacadmin
+```
+
+> ⚠️ Combinaison **clé SSH + `sudo` sans mot de passe** = accès `root` complet
+> pour quiconque détient la clé. À réserver à un Pi isolé sur un réseau de
+> confiance.
+
+**4. Tester la connexion** dans un **second terminal** (avant tout durcissement) :
+
+```bash
+ssh dacadmin@<ip-du-pi>             # ou dacadmin@zeromobiledac / .local
+ssh dacadmin@<ip-du-pi> 'sudo id'   # doit afficher uid=0(root) sans mot de passe
+```
+
+**5. Durcir `dropbear`** — `/etc/default/dropbear` :
+
+```ini
+DROPBEAR_EXTRA_ARGS="-w -s"
+```
+
+- `-w` : interdit la connexion de `root` par SSH ;
+- `-s` : désactive l'authentification par mot de passe (clé uniquement).
+
+```bash
+sudo systemctl restart dropbear
+```
+
+> ⚠️ **Ne faire cette étape qu'après** avoir validé `dacadmin` (étape 4), sous
+> peine de perdre l'accès au Pi.
+
+**6. Renommer l'hôte en `zeromobiledac`** :
+
+```bash
+sudo hostnamectl set-hostname zeromobiledac
+sudo sed -i 's/^127\.0\.1\.1.*/127.0.1.1\tzeromobiledac/' /etc/hosts
+sudo systemctl restart avahi-daemon
+```
+
+> Sur ce DietPi, le hostname est persisté dans `/etc/hostname` (par
+> `hostnamectl`) ; `/boot/dietpi.txt` ne contient **pas** de ligne
+> `CONFIG_HOSTNAME`.
+
+**7. Vérification** :
+
+```bash
+hostnamectl
+id dacadmin
+systemctl is-active dropbear avahi-daemon
+```
+
+Côté client, oublier l'ancienne empreinte (ancien et nouveau noms) :
+
+```bash
+ssh-keygen -R dietpi
+ssh-keygen -R zeromobiledac.local
+```
+
+> **Note** : le renommage de l'hôte et la création de `dacadmin` **n'affectent
+> pas** les services existants. Le service UPS HAT continue de s'exécuter depuis
+> `/home/dietpi/Ups_Hat` (voir §7.4) — aucune modification n'est requise.
+
+#### 3.3.1 Accès par nom (DNS routeur ou mDNS)
+
+Le suffixe `.local` **ne fonctionne que si le client dispose d'un résolveur
+mDNS** (Avahi + nss-mdns, ou `systemd-resolved` avec `MulticastDNS=yes`). À
+défaut, `ssh dacadmin@zeromobiledac.local` renvoie
+`Could not resolve hostname`. Deux voies d'accès par nom sont possibles.
+
+**Voie A — DNS du routeur (domaine local, ex. `.home`)** — *recommandée si le Pi
+obtient une adresse DHCP sur le réseau du routeur*
+
+Le routeur enregistre le nom d'hôte du Pi et le résout pour les clients du
+réseau. Après le renommage, **renouveler le bail DHCP** pour propager le nouveau
+nom :
+
+```bash
+# Sur le Pi
+sudo systemctl restart ifup@wlan1     # ou : sudo reboot
+```
+
+Puis, depuis le client :
+
+```bash
+ssh dacadmin@zeromobiledac            # nom court
+ssh dacadmin@zeromobiledac.home       # nom qualifié (domaine du routeur)
+```
+
+> Les routeurs forcent souvent les noms en **minuscules** — d'où le choix d'un
+> hostname en minuscules.
+
+> ⚠️ **Freebox (domaine `.home`)** : la Freebox **fige le nom** d'un appareil à
+> son premier enregistrement ; un simple renouvellement de bail ne suffit pas
+> toujours. Vérifié sur ce projet : après renommage, `dietpi.home` continuait de
+> répondre. Pour forcer la mise à jour : **renommer ou supprimer l'appareil** dans
+> `mafreebox.freebox.fr` (→ Périphériques), ou **redémarrer la Freebox**. En
+> attendant, utiliser l'**IP** ou le **mDNS** (Voie B).
+
+**Voie B — mDNS (`.local`)** — *fonctionne sans routeur, sur le réseau local*
+
+1. Vérifier que l'`avahi-daemon` tourne **sur le Pi** :
+   ```bash
+   systemctl is-active avahi-daemon
+   ```
+2. Activer un résolveur mDNS **sur le client**. Exemple NixOS :
+   ```nix
+   services.avahi = {
+     enable  = true;
+     nssmdns = true;   # ajoute 'mdns' à /etc/nsswitch.conf
+   };
+   ```
+   ```bash
+   sudo nixos-rebuild switch
+   ```
+3. Se connecter :
+   ```bash
+   ssh dacadmin@zeromobiledac.local
+   ```
+
+**Dépannage — `Could not resolve hostname`**
+
+| Symptôme | Cause probable | Piste |
+|----------|----------------|-------|
+| `*.local` non résolu | Client sans mDNS : `nsswitch.conf` sans `mdns`/`resolve`, Avahi absent, `systemd-resolved` inactif | Activer Avahi/nss-mdns (Voie B) |
+| Nom court non résolu | Bail DHCP non renouvelé / routeur n'a pas propagé le nouveau nom | Renouveler le bail (Voie A) |
+| Ancien nom toujours résolu | Routeur qui fige le nom (ex. **Freebox**) | Renommer/supprimer l'appareil côté routeur, ou rebooter le routeur |
+
+Dans les deux cas, l'adresse IP reste utilisable : `ssh dacadmin@<ip>`.
+
 ---
 
 ## 4. Installation du DAC Innomaker PCM5122
