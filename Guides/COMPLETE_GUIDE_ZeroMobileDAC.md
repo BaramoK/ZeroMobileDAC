@@ -297,8 +297,9 @@ ssh-keygen -R zeromobiledac.local
 ```
 
 > **Note** : le renommage de l'hôte et la création de `dacadmin` **n'affectent
-> pas** les services existants. Le service UPS HAT continue de s'exécuter depuis
-> `/home/dietpi/Ups_Hat` (voir §7.4) — aucune modification n'est requise.
+> pas** les services existants. Le service UPS HAT s'installe désormais aux
+> emplacements standard via `install.sh` et s'exécute sous l'utilisateur
+> `dacadmin` (voir §7.2) — plus aucun chemin `/home/...` codé en dur.
 
 #### 3.3.1 Accès par nom (DNS routeur ou mDNS)
 
@@ -606,7 +607,7 @@ bluetoothctl
 
 ZeroMobileDAC est destiné à un usage **mobile sur batterie**. Le **Pi Zero UPS HAT (A)** fournit une alimentation de secours (batterie Li-ion) et embarque un capteur de tension/courant **INA219** (I2C) permettant de surveiller l'état de la batterie.
 
-Le script [`Ups_Hat/INA219_Adv.py`](../Ups_Hat/INA219_Adv.py) lit en continu l'INA219 et déclenche un **arrêt automatique** lorsque la batterie devient critique.
+Le script [`Ups_Hat/ina219-monitor.py`](../Ups_Hat/ina219-monitor.py) lit en continu l'INA219 et déclenche un **arrêt automatique** lorsque la batterie devient critique. Il est déployé par l'installeur [`install.sh`](../install.sh) vers les emplacements standard (FHS).
 
 > Manuel de référence : `Hardware manuels/Pi Zero UPS HAT (A).pdf`.
 
@@ -628,62 +629,72 @@ i2cdetect -y 1
 
 Le capteur doit apparaître à l'adresse **`0x43`**.
 
-### 7.2 Paramètres du script
+### 7.2 Installation standard des scripts
 
-Les constantes se trouvent en tête de `Ups_Hat/INA219_Adv.py` :
+Les scripts du projet s'installent avec l'installeur [`install.sh`](../install.sh), qui respecte les conventions **FHS** (Filesystem Hierarchy Standard) :
+
+```bash
+git clone <url-du-depot> /opt/zeromobiledac
+sudo /opt/zeromobiledac/install.sh
+```
+
+| Élément | Emplacement installé |
+|---------|----------------------|
+| Script de surveillance | `/usr/local/bin/zeromobiledac/ina219-monitor` |
+| Configuration | `/etc/zeromobiledac/ina219.conf` |
+| Journal applicatif | `/var/log/zeromobiledac/ina219.log` |
+| Historique CSV | `/var/lib/zeromobiledac/battery_log.csv` |
+| Service systemd | `/etc/systemd/system/ina219-monitor.service` |
+| Droits `shutdown` | `/etc/sudoers.d/zeromobiledac` |
+
+L'installeur est **idempotent** (relançable sans effet de bord) et fournit un mode `--uninstall` :
+
+```bash
+sudo /opt/zeromobiledac/install.sh --uninstall
+```
+
+> Prérequis : l'utilisateur `dacadmin` doit exister (voir §3.3 et [`Scripts/setup-dacadmin.sh`](../Scripts/setup-dacadmin.sh)).
+
+### 7.3 Paramètres du script
+
+Les paramètres se trouvent dans **`/etc/zeromobiledac/ina219.conf`** (déployé depuis `Ups_Hat/ina219.conf`) — **aucune modification du code n'est nécessaire** :
 
 | Paramètre | Valeur par défaut | Rôle |
 |-----------|-------------------|------|
-| `I2C_BUS` | `1` | Bus I2C utilisé |
-| `I2C_ADDR` | `0x43` | Adresse I2C de l'INA219 |
-| `REFRESH_SEC` | `2` | Période de rafraîchissement (s) |
-| `VMIN` | `3.0` | Tension batterie vide (V) |
-| `VMAX` | `4.152` | Tension batterie pleine (V) |
-| `ALERT_LOW` | `15` | Seuil d'alerte « batterie faible » (%) |
-| `ALERT_CRITICAL` | `5` | Seuil critique → arrêt automatique (%) |
-| `SHUTDOWN_DELAY` | `60` | Délai avant arrêt (s) |
+| `i2c_bus` | `1` | Bus I2C utilisé |
+| `i2c_addr` | `0x43` | Adresse I2C de l'INA219 |
+| `refresh_sec` | `2` | Période de rafraîchissement (s) |
+| `vmin` | `3.0` | Tension batterie vide (V) |
+| `vmax` | `4.152` | Tension batterie pleine (V) |
+| `alert_low` | `15` | Seuil d'alerte « batterie faible » (%) |
+| `alert_critical` | `5` | Seuil critique → arrêt automatique (%) |
+| `shutdown_delay` | `60` | Délai avant arrêt (s) |
 
-### 7.3 Exécution manuelle
+Après modification, redémarrer le service :
 
 ```bash
-python3 Ups_Hat/INA219_Adv.py
+sudo systemctl restart ina219-monitor
+```
+
+### 7.4 Exécution et service systemd
+
+Le service est activé automatiquement par `install.sh`. Le script peut aussi être lancé manuellement (dépannage) :
+
+```bash
+sudo /usr/local/bin/zeromobiledac/ina219-monitor
+```
+
+Gestion du service :
+
+```bash
+sudo systemctl status ina219-monitor
+journalctl -u ina219-monitor -f
 ```
 
 Le script affiche en console (actualisation en place) la tension, le courant, la puissance, le pourcentage de batterie et l'état (charge / batterie / veille). Il écrit également :
 
-- `battery_log.csv` — historique (une ligne toutes les 5 mesures) ;
-- `ina219.log` — journal applicatif.
-
-### 7.4 Service systemd (démarrage automatique)
-
-Créer le service :
-
-```bash
-sudo nano /etc/systemd/system/ina219-monitor.service
-```
-
-```ini
-[Unit]
-Description=UPS HAT INA219 battery monitor
-After=network.target
-
-[Service]
-Type=simple
-WorkingDirectory=/home/dietpi/Ups_Hat
-ExecStart=/usr/bin/python3 /home/dietpi/Ups_Hat/INA219_Adv.py
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now ina219-monitor.service
-```
-
-> Adapter `WorkingDirectory` et le chemin `ExecStart` à l'emplacement réel du script.
+- `/var/lib/zeromobiledac/battery_log.csv` — historique (une ligne toutes les 5 mesures) ;
+- `/var/log/zeromobiledac/ina219.log` — journal applicatif.
 
 ### 7.5 Arrêt automatique
 
@@ -693,7 +704,7 @@ Quand le pourcentage de batterie passe sous `ALERT_CRITICAL` (5 %), le script pr
 sudo shutdown -h +1 'Batterie critique !'
 ```
 
-> L'utilisateur lançant le service doit disposer des droits `sudo shutdown` (règle `sudoers` ou exécution en root).
+> Les droits `sudo shutdown` sont fournis par la règle `sudoers` installée par `install.sh` (`/etc/sudoers.d/zeromobiledac`, utilisateur `dacadmin`). Voir §7.2.
 
 ---
 
@@ -985,7 +996,10 @@ Ce guide s'inscrit dans une arborescence de documentation plus large :
 | `Guides/COMPLETE_GUIDE_ZeroMobileDAC.pdf` | Export PDF du guide (généré depuis le Markdown) |
 | `Guides/Archives/` | Guides historiques (PDF) remplacés par ce guide — voir `Guides/Archives/README.md` |
 | `Hardware manuels/` | Manuels constructeurs (DAC Innomaker, UPS HAT) |
-| `Ups_Hat/INA219_Adv.py` | Script de surveillance batterie INA219 |
+| `install.sh` | Installeur standard (FHS) : scripts, config, service systemd, sudoers |
+| `Ups_Hat/ina219-monitor.py` | Script de surveillance batterie INA219 |
+| `Ups_Hat/ina219.conf` | Configuration par défaut du script INA219 |
+| `Ups_Hat/ina219-monitor.service` | Unité systemd du script INA219 |
 | `Ups_Hat/README.md` | Documentation du script INA219 |
 
 > Le **Markdown est la source de vérité** : en cas d'écart, se référer au `.md` et régénérer le PDF.

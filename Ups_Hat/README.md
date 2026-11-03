@@ -15,9 +15,14 @@ système lorsque la batterie devient critique.
 
 | Fichier | Rôle |
 |---------|------|
-| `INA219_Adv.py` | Script principal de surveillance (Python 3) |
-| `battery_log.csv` | Historique des mesures (généré à l'exécution) |
-| `ina219.log` | Journal applicatif (généré à l'exécution) |
+| `ina219-monitor.py` | Script principal de surveillance (Python 3) |
+| `ina219.conf` | Configuration par défaut (déployée dans `/etc/zeromobiledac/`) |
+| `ina219-monitor.service` | Unité systemd (installée par `install.sh`) |
+| `battery_log.csv` | Historique des mesures (généré à l'exécution, dans `/var/lib/zeromobiledac/`) |
+| `ina219.log` | Journal applicatif (généré à l'exécution, dans `/var/log/zeromobiledac/`) |
+
+> Les fichiers générés ne sont **plus** écrits dans ce dossier : l'installation
+> standard les place dans `/var/lib/zeromobiledac/` et `/var/log/zeromobiledac/`.
 
 ---
 
@@ -39,10 +44,47 @@ i2cdetect -y 1
 
 ---
 
-## Utilisation
+## Installation (standard)
+
+Le script s'installe via l'installeur du dépôt (conventions FHS) :
 
 ```bash
-python3 INA219_Adv.py
+git clone <url-du-depot> /opt/zeromobiledac
+sudo /opt/zeromobiledac/install.sh
+```
+
+`install.sh` déploie alors :
+
+| Élément | Emplacement installé |
+|---------|----------------------|
+| Script | `/usr/local/bin/zeromobiledac/ina219-monitor` |
+| Configuration | `/etc/zeromobiledac/ina219.conf` |
+| Journal | `/var/log/zeromobiledac/ina219.log` |
+| Historique | `/var/lib/zeromobiledac/battery_log.csv` |
+| Service | `/etc/systemd/system/ina219-monitor.service` |
+| Droits `shutdown` | `/etc/sudoers.d/zeromobiledac` |
+
+L'installeur est **idempotent** (relançable) et dispose d'un mode `--uninstall` :
+
+```bash
+sudo /opt/zeromobiledac/install.sh --uninstall
+```
+
+---
+
+## Utilisation
+
+Via le service systemd (mode normal) :
+
+```bash
+sudo systemctl status ina219-monitor
+journalctl -u ina219-monitor -f
+```
+
+Ou manuellement (dépannage) :
+
+```bash
+sudo /usr/local/bin/zeromobiledac/ina219-monitor
 ```
 
 L'affichage console (actualisé en place) présente :
@@ -57,57 +99,72 @@ Quitter avec `Ctrl+C`.
 
 ## Paramètres
 
-Constantes configurables en tête de `INA219_Adv.py` :
+Les paramètres se trouvent dans **`/etc/zeromobiledac/ina219.conf`** (déployé
+depuis `Ups_Hat/ina219.conf`). Ils ne nécessitent donc **aucune modification du
+code**. Après édition, redémarrer le service :
 
-| Constante | Défaut | Description |
-|-----------|--------|-------------|
-| `I2C_BUS` | `1` | Bus I2C utilisé |
-| `I2C_ADDR` | `0x43` | Adresse I2C de l'INA219 |
-| `REFRESH_SEC` | `2` | Période de rafraîchissement (s) |
-| `LOG_FILE` | `battery_log.csv` | Fichier d'historique CSV |
-| `VMIN` | `3.0` | Tension batterie vide (V) |
-| `VMAX` | `4.152` | Tension batterie pleine (V) |
-| `ALERT_LOW` | `15` | Seuil « batterie faible » (%) |
-| `ALERT_CRITICAL` | `5` | Seuil critique → arrêt automatique (%) |
-| `ALERT_HYSTERESIS` | `5` | Marge (%) pour annuler un arrêt déjà programmé |
-| `SHUTDOWN_DELAY` | `60` | Délai avant arrêt (s) |
+```bash
+sudo systemctl restart ina219-monitor
+```
 
-> Ajuster `VMIN` / `VMAX` selon le type de batterie pour un pourcentage fiable.
+| Section | Clé | Défaut | Description |
+|---------|-----|--------|-------------|
+| `[ina219]` | `i2c_bus` | `1` | Bus I2C utilisé |
+| `[ina219]` | `i2c_addr` | `0x43` | Adresse I2C de l'INA219 |
+| `[ina219]` | `refresh_sec` | `2` | Période de rafraîchissement (s) |
+| `[battery]` | `vmin` | `3.0` | Tension batterie vide (V) |
+| `[battery]` | `vmax` | `4.152` | Tension batterie pleine (V) |
+| `[battery]` | `alert_low` | `15` | Seuil « batterie faible » (%) |
+| `[battery]` | `alert_critical` | `5` | Seuil critique → arrêt automatique (%) |
+| `[battery]` | `alert_hysteresis` | `5` | Marge (%) pour annuler un arrêt déjà programmé |
+| `[battery]` | `shutdown_delay` | `60` | Délai avant arrêt (s) |
+| `[paths]` | `log_file` | `/var/log/zeromobiledac/ina219.log` | Journal applicatif |
+| `[paths]` | `csv_file` | `/var/lib/zeromobiledac/battery_log.csv` | Historique CSV |
+
+> Ajuster `vmin` / `vmax` selon le type de batterie pour un pourcentage fiable.
 
 ---
 
 ## Arrêt automatique
 
-Lorsque le pourcentage atteint `ALERT_CRITICAL` (5 %), le script programme un
+Lorsque le pourcentage atteint `alert_critical` (5 %), le script programme un
 arrêt système :
 
 ```bash
 sudo shutdown -h +1 'Batterie critique !'
 ```
 
-L'utilisateur exécutant le script doit donc disposer des droits `sudo shutdown`
-(règle `sudoers` dédiée ou exécution en root via systemd).
+Les droits nécessaires sont fournis par la règle `sudoers` installée par
+`install.sh` (`/etc/sudoers.d/zeromobiledac`), qui autorise l'utilisateur
+`dacadmin` à lancer `shutdown` sans mot de passe :
+
+```
+dacadmin ALL=(root) NOPASSWD: /sbin/shutdown, /usr/sbin/shutdown
+```
 
 > Le délai programmé est arrondi **au nombre entier de minutes supérieur**
-> (`SHUTDOWN_DELAY` en secondes → `-h +N`). Si la batterie est rechargée et
-> repasse au-dessus de `ALERT_LOW + ALERT_HYSTERESIS`, l'arrêt programmé est
+> (`shutdown_delay` en secondes → `-h +N`). Si la batterie est rechargée et
+> repasse au-dessus de `alert_low + alert_hysteresis`, l'arrêt programmé est
 > **automatiquement annulé** (`sudo shutdown -c`).
 
 ---
 
 ## Service systemd (démarrage automatique)
 
-Créer `/etc/systemd/system/ina219-monitor.service` :
+L'unité est fournie dans ce dossier (`ina219-monitor.service`) et installée par
+`install.sh`. Elle est déjà configurée avec les chemins standard :
 
 ```ini
 [Unit]
-Description=UPS HAT INA219 battery monitor
+Description=UPS HAT INA219 battery monitor (ZeroMobileDAC)
+Documentation=file:/opt/zeromobiledac/Ups_Hat/README.md
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/dietpi/Ups_Hat
-ExecStart=/usr/bin/python3 /home/dietpi/Ups_Hat/INA219_Adv.py
+User=dacadmin
+Group=dacadmin
+ExecStart=/usr/local/bin/zeromobiledac/ina219-monitor
 Restart=on-failure
 RestartSec=5
 
@@ -115,10 +172,14 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
+Gestion du service :
+
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now ina219-monitor.service
-sudo systemctl status ina219-monitor.service
+sudo systemctl status ina219-monitor
+sudo systemctl restart ina219-monitor      # après modification de la config
+journalctl -u ina219-monitor -f
 ```
 
-> Adapter `WorkingDirectory` et le chemin `ExecStart` à l'emplacement réel du script.
+> Aucun chemin `/home/...` codé en dur : le script et sa configuration sont
+> résolus via les emplacements FHS (`/usr/local/bin/zeromobiledac/` et
+> `/etc/zeromobiledac/`).

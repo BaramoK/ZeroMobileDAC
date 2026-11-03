@@ -30,6 +30,7 @@ Le système fonctionne en mode **headless** (sans écran ni interface graphique)
 | [`Hardware manuels/`](Hardware%20manuels/) | Manuels constructeurs (DAC Innomaker, UPS HAT) |
 | [`Ups_Hat/`](Ups_Hat/) | Script de surveillance batterie INA219 + sa documentation |
 | [`Scripts/`](Scripts/) | Scripts de provisionnement (ex. [`setup-dacadmin.sh`](Scripts/setup-dacadmin.sh)) |
+| [`install.sh`](install.sh) | Installeur standard (FHS) : déploie les scripts, la config et le service systemd |
 
 ---
 
@@ -48,7 +49,14 @@ Le système fonctionne en mode **headless** (sans écran ni interface graphique)
 1. Flasher **DietPi** (Debian Trixie 64-bit) sur une microSD 32 GB+ et démarrer le Pi Zero 2W.
 2. Activer le DAC : `dtoverlay=allo-boss-dac-pcm512x-audio` dans `/boot/firmware/config.txt`.
 3. Suivre le **guide complet** section par section (réseau → DAC → AirPlay 2 → Bluetooth → UPS HAT).
-4. Vérifier l'ensemble des services :
+4. Installer les scripts du projet (surveillance batterie INA219) :
+
+```bash
+git clone <url-du-depot> /opt/zeromobiledac
+sudo /opt/zeromobiledac/install.sh
+```
+
+5. Vérifier l'ensemble des services :
 
 ```bash
 for s in bluetooth bluealsa bluealsa-aplay shairport-sync nqptp \
