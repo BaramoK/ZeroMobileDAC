@@ -1,33 +1,102 @@
+#!/usr/bin/env python3
+"""ina219-monitor — Surveillance batterie UPS HAT (INA219) pour ZeroMobileDAC.
+
+Script installé par install.sh dans /usr/local/bin/zeromobiledac/.
+Configuration externe : /etc/zeromobiledac/ina219.conf
+(voir Ups_Hat/ina219.conf pour la référence des paramètres).
+"""
 import smbus
 import time
 import os
 import csv
 import math
 import logging
+import configparser
 from datetime import datetime
 
 # ─────────────────────────────────────────
 #  CONFIGURATION
 # ─────────────────────────────────────────
-I2C_BUS         = 1
-I2C_ADDR        = 0x43
-REFRESH_SEC     = 2
-LOG_FILE        = "battery_log.csv"
-ALERT_LOW       = 15
-ALERT_CRITICAL  = 5
-ALERT_HYSTERESIS = 5    # marge (%) pour annuler un arrêt déjà programmé
-SHUTDOWN_DELAY  = 60
-VMIN            = 3.0
-VMAX            = 4.152
+# Fichier de configuration externe (surchargeable via variable d'env. pour les tests).
+CONFIG_FILE = os.environ.get("ZEROMOBILEDAC_INA219_CONF",
+                             "/etc/zeromobiledac/ina219.conf")
+
+# Valeurs par défaut : utilisées si le fichier de configuration est absent.
+_DEFAULTS = {
+    "i2c_bus":          1,
+    "i2c_addr":         0x43,
+    "refresh_sec":      2,
+    "vmin":             3.0,
+    "vmax":             4.152,
+    "alert_low":        15,
+    "alert_critical":   5,
+    "alert_hysteresis": 5,
+    "shutdown_delay":   60,
+    "log_file":         "/var/log/zeromobiledac/ina219.log",
+    "csv_file":         "/var/lib/zeromobiledac/battery_log.csv",
+}
+
+
+def _get_int(section, key, default):
+    """Lit un entier en acceptant les notations décimale (67) et hexadécimale (0x43)."""
+    raw = section.get(key)
+    return default if raw is None else int(raw, 0)
+
+
+def load_config(path):
+    """Charge la configuration depuis un fichier INI, avec repli sur les défauts."""
+    cfg = dict(_DEFAULTS)
+    parser = configparser.ConfigParser()
+    if os.path.exists(path):
+        parser.read(path)
+        if parser.has_section("ina219"):
+            s = parser["ina219"]
+            cfg["i2c_bus"]     = _get_int(s, "i2c_bus", cfg["i2c_bus"])
+            cfg["i2c_addr"]    = _get_int(s, "i2c_addr", cfg["i2c_addr"])
+            cfg["refresh_sec"] = _get_int(s, "refresh_sec", cfg["refresh_sec"])
+        if parser.has_section("battery"):
+            s = parser["battery"]
+            cfg["vmin"]             = s.getfloat("vmin", cfg["vmin"])
+            cfg["vmax"]             = s.getfloat("vmax", cfg["vmax"])
+            cfg["alert_low"]        = _get_int(s, "alert_low", cfg["alert_low"])
+            cfg["alert_critical"]   = _get_int(s, "alert_critical", cfg["alert_critical"])
+            cfg["alert_hysteresis"] = _get_int(s, "alert_hysteresis", cfg["alert_hysteresis"])
+            cfg["shutdown_delay"]   = _get_int(s, "shutdown_delay", cfg["shutdown_delay"])
+        if parser.has_section("paths"):
+            s = parser["paths"]
+            cfg["log_file"] = s.get("log_file", cfg["log_file"])
+            cfg["csv_file"] = s.get("csv_file", cfg["csv_file"])
+    return cfg
+
+
+_cfg = load_config(CONFIG_FILE)
+
+I2C_BUS          = _cfg["i2c_bus"]
+I2C_ADDR         = _cfg["i2c_addr"]
+REFRESH_SEC      = _cfg["refresh_sec"]
+LOG_FILE         = _cfg["log_file"]
+CSV_FILE         = _cfg["csv_file"]
+ALERT_LOW        = _cfg["alert_low"]
+ALERT_CRITICAL   = _cfg["alert_critical"]
+ALERT_HYSTERESIS = _cfg["alert_hysteresis"]  # marge (%) pour annuler un arrêt déjà programmé
+SHUTDOWN_DELAY   = _cfg["shutdown_delay"]
+VMIN             = _cfg["vmin"]
+VMAX             = _cfg["vmax"]
 
 # ─────────────────────────────────────────
 #  LOGGING (fichier uniquement, pas console)
 # ─────────────────────────────────────────
+# S'assurer que le répertoire de log existe (si lancé sans passer par install.sh).
+try:
+    os.makedirs(os.path.dirname(LOG_FILE) or ".", exist_ok=True)
+except OSError:
+    pass  # répertoire déjà présent ou non créable : FileHandler signalera l'erreur réelle
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[
-        logging.FileHandler("ina219.log"),
+        logging.FileHandler(LOG_FILE),
         # ← StreamHandler retiré pour ne pas polluer l'affichage
     ]
 )
@@ -163,15 +232,17 @@ def battery_bar(percent, width=20):
     return f"[{bar}] {percent:5.1f}%"
 
 def init_csv():
-    if not os.path.exists(LOG_FILE):
-        with open(LOG_FILE, "w", newline="") as f:
+    # S'assurer que le répertoire de données existe (si lancé sans install.sh).
+    os.makedirs(os.path.dirname(CSV_FILE) or ".", exist_ok=True)
+    if not os.path.exists(CSV_FILE):
+        with open(CSV_FILE, "w", newline="") as f:
             csv.writer(f).writerow([
                 "datetime", "voltage_V", "shunt_mV",
                 "current_A", "power_W", "percent", "status"
             ])
 
 def log_csv(voltage, shunt, current_A, power, percent, status):
-    with open(LOG_FILE, "a", newline="") as f:
+    with open(CSV_FILE, "a", newline="") as f:
         csv.writer(f).writerow([
             datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             round(voltage,   4),

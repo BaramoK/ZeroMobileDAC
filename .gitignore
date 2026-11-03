@@ -1,0 +1,7 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Artefacts générés à l'exécution (voir install.sh pour les chemins installés)
+*.log
+battery_log.csv

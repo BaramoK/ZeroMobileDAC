@@ -1,0 +1,15 @@
+[Unit]
+Description=UPS HAT INA219 battery monitor (ZeroMobileDAC)
+Documentation=file:/opt/zeromobiledac/Ups_Hat/README.md
+After=network.target
+
+[Service]
+Type=simple
+User=dacadmin
+Group=dacadmin
+ExecStart=/usr/local/bin/zeromobiledac/ina219-monitor
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
