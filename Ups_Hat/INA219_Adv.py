@@ -2,6 +2,7 @@ import smbus
 import time
 import os
 import csv
+import math
 import logging
 from datetime import datetime
 
@@ -14,6 +15,7 @@ REFRESH_SEC     = 2
 LOG_FILE        = "battery_log.csv"
 ALERT_LOW       = 15
 ALERT_CRITICAL  = 5
+ALERT_HYSTERESIS = 5    # marge (%) pour annuler un arrêt déjà programmé
 SHUTDOWN_DELAY  = 60
 VMIN            = 3.0
 VMAX            = 4.152
@@ -119,27 +121,25 @@ class INA219:
         self.write(_REG_CONFIG, config)
 
     def getShuntVoltage_mV(self):
-        self.write(_REG_CALIBRATION, self._cal_value)
         value = self.read(_REG_SHUNTVOLT)
         if value > 32767:
-            value -= 65535
+            value -= 65536          # complément à deux 16 bits
         return value * 0.01
 
     def getBusVoltage_V(self):
-        self.write(_REG_CALIBRATION, self._cal_value)
+        # Le décalage >> 3 élimine les bits OVF (0) et CNVR (1)
         return (self.read(_REG_BUSVOLT) >> 3) * 0.004
 
     def getCurrent_mA(self):
         value = self.read(_REG_CURRENT)
         if value > 32767:
-            value -= 65535
+            value -= 65536          # complément à deux 16 bits
         return value * self._current_lsb
 
     def getPower_W(self):
-        self.write(_REG_CALIBRATION, self._cal_value)
         value = self.read(_REG_POWER)
         if value > 32767:
-            value -= 65535
+            value -= 65536          # complément à deux 16 bits
         return value * self._power_lsb
 
 # ─────────────────────────────────────────
@@ -231,14 +231,33 @@ def display(voltage, shunt, current_A, power, percent, status, first_run):
 # ─────────────────────────────────────────
 #  ALERTES
 # ─────────────────────────────────────────
+def schedule_shutdown():
+    """Programme l'arrêt système ; retourne le délai réel annoncé (minutes)."""
+    minutes = max(1, math.ceil(SHUTDOWN_DELAY / 60))
+    os.system(f"sudo shutdown -h +{minutes} 'Batterie critique !'")
+    return minutes
+
+def cancel_shutdown():
+    """Annule un arrêt système préalablement programmé."""
+    os.system("sudo shutdown -c 'Batterie de nouveau suffisante'")
+
 def check_alerts(percent, shutdown_sent):
+    # Batterie critique : programmer l'arrêt (une seule fois)
     if percent <= ALERT_CRITICAL and not shutdown_sent:
         msg = f"⛔ CRITIQUE ({percent:.1f}%) — arrêt dans {SHUTDOWN_DELAY}s !"
         log.warning(msg)
         push_message(msg)
-        os.system(f"sudo shutdown -h +{SHUTDOWN_DELAY // 60} 'Batterie critique !'")
+        schedule_shutdown()
         return True
-    elif percent <= ALERT_LOW:
+    # Batterie rechargée au-dessus du seuil faible (+ hystérésis) : annuler l'arrêt
+    if shutdown_sent and percent >= ALERT_LOW + ALERT_HYSTERESIS:
+        msg = f"✅ Batterie rechargée ({percent:.1f}%) — arrêt annulé"
+        log.info(msg)
+        push_message(msg)
+        cancel_shutdown()
+        return False
+    # Batterie faible : alerter (sans répéter si un arrêt est déjà programmé)
+    if percent <= ALERT_LOW and not shutdown_sent:
         msg = f"⚠️  Batterie faible : {percent:.1f}%"
         log.warning(msg)
         push_message(msg)

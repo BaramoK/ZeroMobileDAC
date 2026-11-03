@@ -69,6 +69,7 @@ Constantes configurables en tête de `INA219_Adv.py` :
 | `VMAX` | `4.152` | Tension batterie pleine (V) |
 | `ALERT_LOW` | `15` | Seuil « batterie faible » (%) |
 | `ALERT_CRITICAL` | `5` | Seuil critique → arrêt automatique (%) |
+| `ALERT_HYSTERESIS` | `5` | Marge (%) pour annuler un arrêt déjà programmé |
 | `SHUTDOWN_DELAY` | `60` | Délai avant arrêt (s) |
 
 > Ajuster `VMIN` / `VMAX` selon le type de batterie pour un pourcentage fiable.
@@ -86,6 +87,11 @@ sudo shutdown -h +1 'Batterie critique !'
 
 L'utilisateur exécutant le script doit donc disposer des droits `sudo shutdown`
 (règle `sudoers` dédiée ou exécution en root via systemd).
+
+> Le délai programmé est arrondi **au nombre entier de minutes supérieur**
+> (`SHUTDOWN_DELAY` en secondes → `-h +N`). Si la batterie est rechargée et
+> repasse au-dessus de `ALERT_LOW + ALERT_HYSTERESIS`, l'arrêt programmé est
+> **automatiquement annulé** (`sudo shutdown -c`).
 
 ---
 
