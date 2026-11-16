@@ -4,7 +4,7 @@
 
 Le système fonctionne en mode **headless** (sans écran ni interface graphique), avec un **stack audio pur ALSA** (sans PulseAudio ni PipeWire), pour une consommation minimale et une fiabilité optimale — y compris sur batterie via un **UPS HAT**.
 
-> Guide de configuration complet : [`Guides/COMPLETE_GUIDE_ZeroMobileDAC.md`](Guides/COMPLETE_GUIDE_ZeroMobileDAC.md) — **Version 1.2**.
+> Guide de configuration complet : [`Guides/COMPLETE_GUIDE_ZeroMobileDAC.md`](Guides/COMPLETE_GUIDE_ZeroMobileDAC.md) — **Version 1.3** (services actualisés d'après le relevé du 16 novembre 2026).
 
 ---
 
@@ -25,9 +25,11 @@ Le système fonctionne en mode **headless** (sans écran ni interface graphique)
 |--------|---------|
 | [`Guides/`](Guides/) | Documentation principale du projet |
 | [`Guides/COMPLETE_GUIDE_ZeroMobileDAC.md`](Guides/COMPLETE_GUIDE_ZeroMobileDAC.md) | **Guide de configuration complet** (source de vérité) |
-| [`Guides/COMPLETE_GUIDE_ZeroMobileDAC.pdf`](Guides/COMPLETE_GUIDE_ZeroMobileDAC.pdf) | Export PDF du guide (v1.0) |
+| [`Guides/COMPLETE_GUIDE_ZeroMobileDAC.pdf`](Guides/COMPLETE_GUIDE_ZeroMobileDAC.pdf) | Export PDF obsolète du guide (v1.0 ; le Markdown v1.3 est la source à jour) |
 | [`Guides/Archives/`](Guides/Archives/) | Guides historiques (PDF) remplacés par le guide complet |
 | [`Hardware manuels/`](Hardware%20manuels/) | Manuels constructeurs (DAC Innomaker, UPS HAT) |
+| [`hardware/zeromobiledac/`](hardware/zeromobiledac/) | Relevé matériel, firmware et écarts guide-machine |
+| [`software/zeromobiledac/logiciels-et-services.md`](software/zeromobiledac/logiciels-et-services.md) | Inventaire logiciel et services relevé sur la machine |
 | [`Ups_Hat/`](Ups_Hat/) | Script de surveillance batterie INA219 + sa documentation |
 | [`Scripts/`](Scripts/) | Scripts de provisionnement (ex. [`setup-dacadmin.sh`](Scripts/setup-dacadmin.sh)) |
 | [`install.sh`](install.sh) | Installeur standard (FHS) : déploie les scripts, la config et le service systemd |
@@ -38,6 +40,9 @@ Le système fonctionne en mode **headless** (sans écran ni interface graphique)
 
 - **Guide complet** — [`Guides/COMPLETE_GUIDE_ZeroMobileDAC.md`](Guides/COMPLETE_GUIDE_ZeroMobileDAC.md)
   1. Introduction · 2. Prérequis · 3. Réseau DietPi · 4. DAC PCM5122 · 5. Shairport-Sync · 6. Bluetooth · 7. UPS HAT (INA219) · 8. WiFi Power Save · 9. Architecture · 10. Dépannage · 11. Annexes · 12. Documentation du dépôt
+- **Inventaire des logiciels et services** — [`software/zeromobiledac/logiciels-et-services.md`](software/zeromobiledac/logiciels-et-services.md)
+- **Relevé matériel et firmware** — [`hardware/zeromobiledac/README.md`](hardware/zeromobiledac/README.md) · [`firmware-settings.md`](hardware/zeromobiledac/firmware-settings.md)
+- **Écarts du guide par rapport à la machine** — [`ecarts-guide-machine.md`](hardware/zeromobiledac/ecarts-guide-machine.md)
 - **Surveillance batterie** — [`Ups_Hat/README.md`](Ups_Hat/README.md)
 - **Guides archivés** — [`Guides/Archives/README.md`](Guides/Archives/README.md)
 - **Manuels matériels** — [`Hardware manuels/`](Hardware%20manuels/)
@@ -59,12 +64,14 @@ sudo /opt/zeromobiledac/install.sh
 5. Vérifier l'ensemble des services :
 
 ```bash
-for s in bluetooth bluealsa bluealsa-aplay shairport-sync nqptp \
-         avahi-daemon hostapd dnsmasq \
-         wifi-powersave-off wpa_supplicant@wlan1; do
+for s in bluetooth bluealsa bluealsa-aplay shairport-sync nqptp mpd \
+         avahi-daemon hostapd dnsmasq wpa_supplicant@wlan1 ina219-monitor; do
     echo -n "$s : "
     systemctl is-active $s
 done
+
+# Inactif au relevé du 16 novembre 2026 (voir §8 du guide)
+systemctl is-active wifi-powersave-off
 ```
 
 ---

@@ -6,8 +6,10 @@
 
 **Audio Haute Fidélité avec AirPlay 2 • Bluetooth • WiFi**
 
-Version 1.2 — Novembre 2026
+Version 1.3 — Novembre 2026
 
+> Inventaire des services actualisé à partir du relevé en lecture seule du 16 novembre 2026.
+>
 > Configuration **vérifiée sur le matériel réel** : Raspberry Pi Zero 2W Rev 1.0, Debian 13 (Trixie) aarch64, kernel 6.18.50+rpt, DAC PCM512x (Innomaker HiFi DAC / BossDAC, overlay `allo-boss-dac-pcm512x-audio`).
 
 ---
@@ -69,6 +71,15 @@ Version 1.2 — Novembre 2026
 - ALSA (Advanced Linux Sound Architecture)
 - systemd (gestion des services)
 
+**Autres composants observés sur la machine** (leur présence ne signifie pas qu'ils sont tous requis pour une nouvelle installation) :
+
+- `hostapd` (`2:2.10-24+rpt3`) et `dnsmasq` (`2.91-1+deb13u2`) — point d'accès Wi-Fi et DHCP/DNS ;
+- `avahi-daemon` — découverte mDNS/Bonjour ;
+- `dropbear` (`2025.89-1~deb13u1`) — accès SSH ;
+- MPD (`0.24.4-1`) — service de lecture musicale, usage à préciser (voir §9) ;
+- `i2c-tools` (`4.4-2`) et `python3-smbus` (`4.4-2`) — diagnostic et accès I²C pour l'INA219.
+
+Les versions et limites de cet instantané sont détaillées dans l'[inventaire des logiciels et services](../software/zeromobiledac/logiciels-et-services.md).
 ---
 
 ## 3. Configuration réseau DietPi
@@ -769,18 +780,26 @@ Résultat attendu : `Power save: off`
 | Android/Tablette | Bluetooth A2DP | bluealsa-aplay | hw:0,0 (BossDAC) |
 | Autres sources | Local/SSH | ALSA direct | hw:0,0 (BossDAC) |
 
-### Services systemd actifs
+### Services systemd observés
 
-- `bluetooth.service` — Stack BlueZ
-- `bluealsa.service` — Bridge Bluetooth → ALSA
-- `bluealsa-aplay.service` — Lecture audio BT
-- `shairport-sync.service` — Récepteur AirPlay 2
-- `nqptp.service` — Synchronisation réseau (PTP)
-- `hostapd.service` — Point d'accès WiFi (hotspot)
-- `dnsmasq.service` — Serveur DHCP/DNS du hotspot
-- `avahi-daemon.service` — Découverte mDNS/Bonjour (AirPlay)
-- `wpa_supplicant@wlan1.service` — Client WiFi
-- `wifi-powersave-off.service` — Optimisation WiFi *(inactive/disabled — voir §8)*
+Relevé ponctuel du **16 novembre 2026** : 11 services du projet étaient `active (running)` ; l’unité `wifi-powersave-off.service`, également indiquée ci-dessous, était inactive et désactivée. La machine comptait 17 services système actifs tous rôles confondus. Voir l'[inventaire logiciel et services](../software/zeromobiledac/logiciels-et-services.md) pour le contexte et les versions relevées.
+
+| Unité systemd | État relevé | Rôle | Renvoi |
+|---|---|---|---|
+| `bluetooth.service` | `active (running)` | Pile Bluetooth BlueZ | §6 |
+| `bluealsa.service` | `active (running)` | Pont Bluetooth vers ALSA | §6 |
+| `bluealsa-aplay.service` | `active (running)` | Lecture Bluetooth vers ALSA | §6 |
+| `shairport-sync.service` | `active (running)` | Récepteur AirPlay 2 | §5 |
+| `nqptp.service` | `active (running)` | Synchronisation PTP pour AirPlay 2 | §5 |
+| `mpd.service` | `active (running)`, activé | Serveur de lecture musicale MPD | Note ci-dessous |
+| `hostapd.service` | `active (running)` | Point d'accès Wi-Fi sur `wlan0` | §3.2 |
+| `dnsmasq.service` | `active (running)` | DHCP/DNS du point d'accès | §3.2 |
+| `avahi-daemon.service` | `active (running)` | Découverte mDNS/Bonjour | §3.3.1 |
+| `wpa_supplicant@wlan1.service` | `active (running)` | Association du client Wi-Fi | §3.1 |
+| `ina219-monitor.service` | `active (running)` | Surveillance de la batterie UPS HAT | §7 |
+| `wifi-powersave-off.service` | `inactive (dead)`, désactivé | Désactivation du power save Wi-Fi ; non actif sur `wlan0` | §8 |
+
+> **MPD — point à arbitrer :** le paquet `mpd` (`0.24.4-1`) et son service actif/activé ont été constatés, mais l'usage de MPD n'est pas défini dans le projet. Au relevé, il écoutait sur `0.0.0.0:6600` ; vérifier l'exposition réseau et décider si ce service doit être conservé. Voir [`ecarts-guide-machine.md`](../hardware/zeromobiledac/ecarts-guide-machine.md).
 
 ---
 
@@ -837,13 +856,15 @@ Résultat attendu : `Power save: off`
 ### 11.1 Commandes de vérification globale
 
 ```bash
-# Vérifier l'état de tous les services d'un coup
-for s in bluetooth bluealsa bluealsa-aplay shairport-sync nqptp \
-         avahi-daemon hostapd dnsmasq \
-         wifi-powersave-off wpa_supplicant@wlan1; do
+# Services actifs au relevé (16 novembre 2026)
+for s in bluetooth bluealsa bluealsa-aplay shairport-sync nqptp mpd \
+         avahi-daemon hostapd dnsmasq wpa_supplicant@wlan1 ina219-monitor; do
     echo -n "$s : "
     systemctl is-active $s
 done
+
+# Service non actif au relevé ; résultat attendu : inactive
+systemctl is-active wifi-powersave-off
 
 # Logs de tous les services en temps réel
 journalctl -u bluetooth -u bluealsa -u shairport-sync -u nqptp -f
@@ -957,16 +978,20 @@ CONFIG_SOUNDCARD=allo-boss-dac-pcm512x-audio
 
 ### 11.6 Points à vérifier (écarts constatés)
 
-- **Client WiFi `wlan1` sans IPv4** : l'interface ne dispose que d'une adresse IPv6 lien-local, aucune adresse IPv4 DHCP n'est obtenue → le client Internet n'est pas opérationnel malgré `wpa_supplicant@wlan1` actif.
+- **Client WiFi `wlan1` sans IPv4** : aucune adresse IPv4 DHCP n'était attribuée au relevé ; l'interface possédait une adresse IPv6 globale et une adresse lien-local. L'absence d'IPv4 ne suffit pas à conclure à une absence de connectivité réseau.
 - **Doublon dnsmasq** : deux plages DHCP `wlan0` déclarées (voir §3.2).
 - **Power save** : `wlan0` en `power_save on` et service `wifi-powersave-off` désactivé (voir §8).
+- **MPD** : `mpd.service` était actif/activé et écoutait sur `0.0.0.0:6600` ; usage et exposition réseau à arbitrer (voir §9 et [`ecarts-guide-machine.md`](../hardware/zeromobiledac/ecarts-guide-machine.md)).
 
 ### 11.7 Ressources et références
 
 **Documentation du projet**
 
 - Guide complet (source Markdown) — `Guides/COMPLETE_GUIDE_ZeroMobileDAC.md`
-- Guide complet (export PDF, v1.0) — `Guides/COMPLETE_GUIDE_ZeroMobileDAC.pdf`
+- Guide complet (export PDF v1.0 obsolète ; le Markdown v1.3 est à jour) — `Guides/COMPLETE_GUIDE_ZeroMobileDAC.pdf`
+- Inventaire logiciel et services relevé le 16 novembre 2026 — `software/zeromobiledac/logiciels-et-services.md`
+- Relevé matériel et firmware — `hardware/zeromobiledac/README.md` et `hardware/zeromobiledac/firmware-settings.md`
+- Écarts entre le guide et la machine — `hardware/zeromobiledac/ecarts-guide-machine.md`
 - Guides historiques — `Guides/Archives/` (voir `Guides/Archives/README.md`)
 - Surveillance batterie — `Ups_Hat/README.md`
 
@@ -993,7 +1018,7 @@ Ce guide s'inscrit dans une arborescence de documentation plus large :
 |--------|------|
 | `README.md` | Point d'entrée du dépôt : présentation et navigation |
 | `Guides/COMPLETE_GUIDE_ZeroMobileDAC.md` | **Guide complet** (ce document, source de vérité) |
-| `Guides/COMPLETE_GUIDE_ZeroMobileDAC.pdf` | Export PDF du guide (généré depuis le Markdown) |
+| `Guides/COMPLETE_GUIDE_ZeroMobileDAC.pdf` | Export PDF v1.0 obsolète ; le Markdown v1.3 est la source à jour |
 | `Guides/Archives/` | Guides historiques (PDF) remplacés par ce guide — voir `Guides/Archives/README.md` |
 | `Hardware manuels/` | Manuels constructeurs (DAC Innomaker, UPS HAT) |
 | `install.sh` | Installeur standard (FHS) : scripts, config, service systemd, sudoers |
@@ -1001,9 +1026,13 @@ Ce guide s'inscrit dans une arborescence de documentation plus large :
 | `Ups_Hat/ina219.conf` | Configuration par défaut du script INA219 |
 | `Ups_Hat/ina219-monitor.service` | Unité systemd du script INA219 |
 | `Ups_Hat/README.md` | Documentation du script INA219 |
+| `hardware/zeromobiledac/README.md` | Inventaire du matériel constaté sur la machine |
+| `hardware/zeromobiledac/firmware-settings.md` | Relevé firmware et paramètres de démarrage |
+| `hardware/zeromobiledac/ecarts-guide-machine.md` | Écarts relevés entre le guide et la machine |
+| `software/zeromobiledac/logiciels-et-services.md` | Inventaire des logiciels, versions et services observés |
 
 > Le **Markdown est la source de vérité** : en cas d'écart, se référer au `.md` et régénérer le PDF.
 
 ---
 
-*Guide de configuration complet ZeroMobileDAC — Version 1.2 — Novembre 2026*
+*Guide de configuration complet ZeroMobileDAC — Version 1.3 — Novembre 2026*

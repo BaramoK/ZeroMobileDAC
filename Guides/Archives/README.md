@@ -22,4 +22,4 @@ qu'à titre d'archive : **ne pas les utiliser pour une nouvelle installation**.
 
 ---
 
-*Archives ZeroMobileDAC — voir le guide complet v1.2 pour la documentation à jour.*
+*Archives ZeroMobileDAC — voir le guide complet v1.3 pour la documentation à jour.*
