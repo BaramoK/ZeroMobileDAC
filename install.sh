@@ -58,6 +58,8 @@ do_uninstall() {
     rm -f "$UNIT_DIR/$SERVICE"
     rm -f "$SUDOERS_FILE"
     rm -f "$BIN_DIR/ina219-monitor"
+    rm -f "$BIN_DIR/ina219-status"
+    rm -f "$BIN_DIR/ina219_common.py"
     rm -f "$CONF_DIR/ina219.conf"
     rmdir "$BIN_DIR" 2>/dev/null || true
     rmdir "$CONF_DIR" 2>/dev/null || true
@@ -78,7 +80,9 @@ do_install() {
     install -d -m 755 -o "$SERVICE_USER" -g "$SERVICE_USER" "$LIB_DIR"
 
     info "Installation des scripts dans $BIN_DIR..."
+    install -m 644 "$REPO_DIR/Ups_Hat/ina219_common.py" "$BIN_DIR/ina219_common.py"
     install -m 755 "$REPO_DIR/Ups_Hat/ina219-monitor.py" "$BIN_DIR/ina219-monitor"
+    install -m 755 "$REPO_DIR/Ups_Hat/ina219-status.py" "$BIN_DIR/ina219-status"
 
     info "Installation de la configuration dans $CONF_DIR..."
     if [[ -f "$CONF_DIR/ina219.conf" ]]; then
@@ -108,7 +112,8 @@ EOF
 
 [✓] Installation terminée.
 
-  Script        : $BIN_DIR/ina219-monitor
+  Surveillance  : $BIN_DIR/ina219-monitor
+  État direct   : $BIN_DIR/ina219-status [--once]
   Configuration : $CONF_DIR/ina219.conf
   Journal       : $LOG_DIR/ina219.log
   Données       : $LIB_DIR/battery_log.csv

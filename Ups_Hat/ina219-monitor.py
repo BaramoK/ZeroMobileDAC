@@ -5,70 +5,24 @@ Script installé par install.sh dans /usr/local/bin/zeromobiledac/.
 Configuration externe : /etc/zeromobiledac/ina219.conf
 (voir Ups_Hat/ina219.conf pour la référence des paramètres).
 """
-import smbus
 import time
 import os
 import csv
 import math
 import logging
-import configparser
 from datetime import datetime
+
+from ina219_common import (
+    INA219, battery_bar, calc_percent, get_status, load_config,
+)
 
 # ─────────────────────────────────────────
 #  CONFIGURATION
 # ─────────────────────────────────────────
-# Fichier de configuration externe (surchargeable via variable d'env. pour les tests).
+# Valeurs communes aux deux outils ; seules les fonctions propres au service
+# (journalisation, CSV et alertes) restent dans ce fichier.
 CONFIG_FILE = os.environ.get("ZEROMOBILEDAC_INA219_CONF",
                              "/etc/zeromobiledac/ina219.conf")
-
-# Valeurs par défaut : utilisées si le fichier de configuration est absent.
-_DEFAULTS = {
-    "i2c_bus":          1,
-    "i2c_addr":         0x43,
-    "refresh_sec":      2,
-    "vmin":             3.0,
-    "vmax":             4.152,
-    "alert_low":        15,
-    "alert_critical":   5,
-    "alert_hysteresis": 5,
-    "shutdown_delay":   60,
-    "log_file":         "/var/log/zeromobiledac/ina219.log",
-    "csv_file":         "/var/lib/zeromobiledac/battery_log.csv",
-}
-
-
-def _get_int(section, key, default):
-    """Lit un entier en acceptant les notations décimale (67) et hexadécimale (0x43)."""
-    raw = section.get(key)
-    return default if raw is None else int(raw, 0)
-
-
-def load_config(path):
-    """Charge la configuration depuis un fichier INI, avec repli sur les défauts."""
-    cfg = dict(_DEFAULTS)
-    parser = configparser.ConfigParser()
-    if os.path.exists(path):
-        parser.read(path)
-        if parser.has_section("ina219"):
-            s = parser["ina219"]
-            cfg["i2c_bus"]     = _get_int(s, "i2c_bus", cfg["i2c_bus"])
-            cfg["i2c_addr"]    = _get_int(s, "i2c_addr", cfg["i2c_addr"])
-            cfg["refresh_sec"] = _get_int(s, "refresh_sec", cfg["refresh_sec"])
-        if parser.has_section("battery"):
-            s = parser["battery"]
-            cfg["vmin"]             = s.getfloat("vmin", cfg["vmin"])
-            cfg["vmax"]             = s.getfloat("vmax", cfg["vmax"])
-            cfg["alert_low"]        = _get_int(s, "alert_low", cfg["alert_low"])
-            cfg["alert_critical"]   = _get_int(s, "alert_critical", cfg["alert_critical"])
-            cfg["alert_hysteresis"] = _get_int(s, "alert_hysteresis", cfg["alert_hysteresis"])
-            cfg["shutdown_delay"]   = _get_int(s, "shutdown_delay", cfg["shutdown_delay"])
-        if parser.has_section("paths"):
-            s = parser["paths"]
-            cfg["log_file"] = s.get("log_file", cfg["log_file"])
-            cfg["csv_file"] = s.get("csv_file", cfg["csv_file"])
-    return cfg
-
-
 _cfg = load_config(CONFIG_FILE)
 
 I2C_BUS          = _cfg["i2c_bus"]
@@ -101,135 +55,6 @@ logging.basicConfig(
     ]
 )
 log = logging.getLogger(__name__)
-
-# ─────────────────────────────────────────
-#  REGISTRES INA219
-# ─────────────────────────────────────────
-_REG_CONFIG      = 0x00
-_REG_SHUNTVOLT   = 0x01
-_REG_BUSVOLT     = 0x02
-_REG_POWER       = 0x03
-_REG_CURRENT     = 0x04
-_REG_CALIBRATION = 0x05
-
-class BusVoltageRange:
-    RANGE_16V = 0x00
-    RANGE_32V = 0x01
-
-class Gain:
-    DIV_1_40MV  = 0x00
-    DIV_2_80MV  = 0x01
-    DIV_4_160MV = 0x02
-    DIV_8_320MV = 0x03
-
-class ADCResolution:
-    ADCRES_9BIT_1S    = 0x00
-    ADCRES_10BIT_1S   = 0x01
-    ADCRES_11BIT_1S   = 0x02
-    ADCRES_12BIT_1S   = 0x03
-    ADCRES_12BIT_2S   = 0x09
-    ADCRES_12BIT_4S   = 0x0A
-    ADCRES_12BIT_8S   = 0x0B
-    ADCRES_12BIT_16S  = 0x0C
-    ADCRES_12BIT_32S  = 0x0D
-    ADCRES_12BIT_64S  = 0x0E
-    ADCRES_12BIT_128S = 0x0F
-
-class Mode:
-    POWERDOWN            = 0x00
-    SVOLT_TRIGGERED      = 0x01
-    BVOLT_TRIGGERED      = 0x02
-    SANDBVOLT_TRIGGERED  = 0x03
-    ADCOFF               = 0x04
-    SVOLT_CONTINUOUS     = 0x05
-    BVOLT_CONTINUOUS     = 0x06
-    SANDBVOLT_CONTINUOUS = 0x07
-
-# ─────────────────────────────────────────
-#  CLASSE INA219
-# ─────────────────────────────────────────
-class INA219:
-    def __init__(self, i2c_bus=I2C_BUS, addr=I2C_ADDR):
-        try:
-            self.bus  = smbus.SMBus(i2c_bus)
-            self.addr = addr
-            self._cal_value   = 0
-            self._current_lsb = 0
-            self._power_lsb   = 0
-            self.set_calibration_16V_5A()
-            log.info(f"INA219 initialisé sur bus {i2c_bus}, adresse 0x{addr:02X}")
-        except Exception as e:
-            log.error(f"Erreur initialisation INA219 : {e}")
-            raise
-
-    def read(self, address):
-        data = self.bus.read_i2c_block_data(self.addr, address, 2)
-        return (data[0] * 256) + data[1]
-
-    def write(self, address, data):
-        temp = [(data & 0xFF00) >> 8, data & 0xFF]
-        self.bus.write_i2c_block_data(self.addr, address, temp)
-
-    def set_calibration_16V_5A(self):
-        self._current_lsb = 0.1524
-        self._cal_value   = 26868
-        self._power_lsb   = 0.003048
-        self.write(_REG_CALIBRATION, self._cal_value)
-
-        self.bus_voltage_range    = BusVoltageRange.RANGE_16V
-        self.gain                 = Gain.DIV_2_80MV
-        self.bus_adc_resolution   = ADCResolution.ADCRES_12BIT_32S
-        self.shunt_adc_resolution = ADCResolution.ADCRES_12BIT_32S
-        self.mode                 = Mode.SANDBVOLT_CONTINUOUS
-
-        config = (self.bus_voltage_range    << 13 |
-                  self.gain                 << 11 |
-                  self.bus_adc_resolution   <<  7 |
-                  self.shunt_adc_resolution <<  3 |
-                  self.mode)
-        self.write(_REG_CONFIG, config)
-
-    def getShuntVoltage_mV(self):
-        value = self.read(_REG_SHUNTVOLT)
-        if value > 32767:
-            value -= 65536          # complément à deux 16 bits
-        return value * 0.01
-
-    def getBusVoltage_V(self):
-        # Le décalage >> 3 élimine les bits OVF (0) et CNVR (1)
-        return (self.read(_REG_BUSVOLT) >> 3) * 0.004
-
-    def getCurrent_mA(self):
-        value = self.read(_REG_CURRENT)
-        if value > 32767:
-            value -= 65536          # complément à deux 16 bits
-        return value * self._current_lsb
-
-    def getPower_W(self):
-        value = self.read(_REG_POWER)
-        if value > 32767:
-            value -= 65536          # complément à deux 16 bits
-        return value * self._power_lsb
-
-# ─────────────────────────────────────────
-#  FONCTIONS UTILITAIRES
-# ─────────────────────────────────────────
-def calc_percent(voltage):
-    p = (voltage - VMIN) / (VMAX - VMIN) * 100
-    return max(0.0, min(100.0, p))
-
-def get_status(current_mA):
-    if current_mA > 50:
-        return "EN CHARGE    🔌"
-    elif current_mA < -50:
-        return "SUR BATTERIE 🔋"
-    else:
-        return "VEILLE       💤"
-
-def battery_bar(percent, width=20):
-    filled = int(width * percent / 100)
-    bar    = "█" * filled + "░" * (width - filled)
-    return f"[{bar}] {percent:5.1f}%"
 
 def init_csv():
     # S'assurer que le répertoire de données existe (si lancé sans install.sh).
@@ -363,7 +188,7 @@ if __name__ == "__main__":
                 shunt      = ina.getShuntVoltage_mV() / 1000
                 current_mA = ina.getCurrent_mA()
                 power      = ina.getPower_W()
-                percent    = calc_percent(voltage)
+                percent    = calc_percent(voltage, VMIN, VMAX)
                 status     = get_status(current_mA)
                 current_A  = current_mA / 1000
 
