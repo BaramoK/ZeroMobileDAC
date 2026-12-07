@@ -16,6 +16,8 @@ système lorsque la batterie devient critique.
 | Fichier | Rôle |
 |---------|------|
 | `ina219-monitor.py` | Script principal de surveillance (Python 3) |
+| `ina219-status.py` | Affichage autonome de l'état batterie (sans journalisation ni arrêt) |
+| `ina219_common.py` | Code partagé : configuration, pilote INA219 et formatage |
 | `ina219.conf` | Configuration par défaut (déployée dans `/etc/zeromobiledac/`) |
 | `ina219-monitor.service` | Unité systemd (installée par `install.sh`) |
 | `battery_log.csv` | Historique des mesures (généré à l'exécution, dans `/var/lib/zeromobiledac/`) |
@@ -57,7 +59,9 @@ sudo /opt/zeromobiledac/install.sh
 
 | Élément | Emplacement installé |
 |---------|----------------------|
-| Script | `/usr/local/bin/zeromobiledac/ina219-monitor` |
+| Surveillance | `/usr/local/bin/zeromobiledac/ina219-monitor` |
+| Affichage direct | `/usr/local/bin/zeromobiledac/ina219-status` |
+| Code commun | `/usr/local/bin/zeromobiledac/ina219_common.py` |
 | Configuration | `/etc/zeromobiledac/ina219.conf` |
 | Journal | `/var/log/zeromobiledac/ina219.log` |
 | Historique | `/var/lib/zeromobiledac/battery_log.csv` |
@@ -87,7 +91,15 @@ Ou manuellement (dépannage) :
 sudo /usr/local/bin/zeromobiledac/ina219-monitor
 ```
 
-L'affichage console (actualisé en place) présente :
+Pour consulter l'état sans démarrer la surveillance, écrire de fichier ni risquer
+un arrêt automatique, utilisez l'outil dédié :
+
+```bash
+/usr/local/bin/zeromobiledac/ina219-status          # actualisation en direct
+/usr/local/bin/zeromobiledac/ina219-status --once   # une seule lecture
+```
+
+L'affichage de surveillance (actualisé en place) présente :
 
 - Tension (V), shunt (mV), courant (A), puissance (W)
 - Barre de batterie (%) et état : `EN CHARGE 🔌` / `SUR BATTERIE 🔋` / `VEILLE 💤`

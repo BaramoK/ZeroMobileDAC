@@ -652,6 +652,8 @@ sudo /opt/zeromobiledac/install.sh
 | Élément | Emplacement installé |
 |---------|----------------------|
 | Script de surveillance | `/usr/local/bin/zeromobiledac/ina219-monitor` |
+| Affichage d'état indépendant | `/usr/local/bin/zeromobiledac/ina219-status` |
+| Module INA219 partagé | `/usr/local/bin/zeromobiledac/ina219_common.py` |
 | Configuration | `/etc/zeromobiledac/ina219.conf` |
 | Journal applicatif | `/var/log/zeromobiledac/ina219.log` |
 | Historique CSV | `/var/lib/zeromobiledac/battery_log.csv` |
@@ -702,7 +704,15 @@ sudo systemctl status ina219-monitor
 journalctl -u ina219-monitor -f
 ```
 
-Le script affiche en console (actualisation en place) la tension, le courant, la puissance, le pourcentage de batterie et l'état (charge / batterie / veille). Il écrit également :
+Pour afficher l'état actuel sans lancer la surveillance, écrire de mesures ou
+activer l'arrêt automatique :
+
+```bash
+/usr/local/bin/zeromobiledac/ina219-status          # actualisation en direct
+/usr/local/bin/zeromobiledac/ina219-status --once   # une seule lecture
+```
+
+Le moniteur affiche en console (actualisation en place) la tension, le courant, la puissance, le pourcentage de batterie et l'état (charge / batterie / veille). Il écrit également :
 
 - `/var/lib/zeromobiledac/battery_log.csv` — historique (une ligne toutes les 5 mesures) ;
 - `/var/log/zeromobiledac/ina219.log` — journal applicatif.
