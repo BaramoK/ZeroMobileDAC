@@ -98,4 +98,7 @@ L'accès SSH s'effectue via un **utilisateur dédié `dacadmin`** (et non `root`
 
 ## Licence
 
-Aucune licence n'est actuellement définie pour ce dépôt de documentation.
+Le contenu original du projet — code, documentation et modèles matériels — est
+mis à disposition sous licence [MIT](LICENSE). Les documents et autres éléments
+de tiers présents dans le dépôt (notamment les manuels des fabricants) restent
+soumis à leurs droits d'auteur et à leurs conditions de licence d'origine.
